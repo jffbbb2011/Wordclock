@@ -10,6 +10,12 @@
 // ###########################################################################################################################################
 // # [FORK] Layout version (10 x 11 panel) with the improvements of the fork V6.1.0.2 merged in. Own version numbers have 4 parts
 // #   (V6.1.0.1, V6.1.0.2, ...), see parseVersion() / compareVersions(). Update source: UPDATE_REPO in settings.h.
+// # [FORK] V6.2.0.9 (marked "[V17 CHANGE n]"):
+// #   1. OUTDOOR SENSOR: a separate node (XIAO ESP32-C3 + SHT4x / SHT31 / HTU21D, see OutdoorSensor_XIAO_C3.ino) sends temperature, humidity and battery voltage
+// #      to /api/outdoor?key=<API key>&t=..&h=..&bat=.. Outdoor temperature and humidity have their own switch + interval (tab Text), shared style / speed with the
+// #      indoor values. Values older than 1 hour are not shown (sensor dead / battery empty).
+// #   2. Labels: "OUT" in front of an outdoor value; "IN" in front of an indoor value as soon as an outdoor value is switched on (switch "inoutLbl").
+// #   3. Interval of the free text limited to 65000 s (was 86400, which does not fit into the uint16_t of xt.cusInt).
 // # [FORK] V6.2.0.8 (marked "[V16 CHANGE n]"):
 // #   1. The letter Z of the scrolling font was mirrored (columns in the wrong order): fixed (fontZ).
 // #   2. Update from GitHub: WiFi power saving is switched off during the download, up to 3 attempts (pause 3 s) before the red error is shown.
@@ -142,7 +148,7 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024);
 // ###########################################################################################################################################
 // # Version number of the code:
 // ###########################################################################################################################################
-const char* WORD_CLOCK_VERSION = "V6.2.0.8";  // [V16] update: 3 download attempts, no WiFi power saving, last error shown in the web page; free text up to 80 characters; letter Z fixed. Older: [V15] the ambient effect also runs on the scrolling texts (date, temperature, humidity, own text, boot text). Older: [V14] interval text (boot text 2), rainbow per word / per letter, random colour interval, ambient mode in the colour mode. Older: [V13] the text (name / number) of a notification can be switched on / off for EVERY app (23 types, was 6), see xtRec.ntfOff32 and showNotify(). Older: [V12] ten more app icons (Signal, Outlook, X, Facebook, LinkedIn, TikTok, Snapchat, Reddit, Calendar, Zoom). Older: [V11] new app icons (WhatsApp, Telegram, Gmail redrawn; Discord, Teams, Instagram, Slack, YouTube, Spotify, Messenger added; the type may be an app name). Older: [V10 FIX] hostname number (WordClock<n>) is applied at boot before the WiFi connects and the clock restarts after changing it. Older notes: was "V6.2.0.1". [V6 CHANGE 1] was "V6.1.0.5" - ONE firmware for the standard and the big panel (web page: System > Layout). Older notes: [V5 CHANGE 4] was "V6.1.0.4" - emojis, Christmas / New Year greetings, Play tab (games). Older notes: [V4 CHANGE 5] was "V6.1.0.3" - date separator setting. Older notes:  // [V3 CHANGE 4] was "V6.1.0.2" - must be exactly the GitHub release tag. V6.1.0.3 = fix: temperature / humidity / date timers (see V3 CHANGE 1-3).
+const char* WORD_CLOCK_VERSION = "V6.2.0.9";  // [V17] outdoor sensor: /api/outdoor, outdoor temperature / humidity on their own timers, labels IN / OUT. Older: [V16] update: 3 download attempts, no WiFi power saving, last error shown in the web page; free text up to 80 characters; letter Z fixed. Older: [V15] the ambient effect also runs on the scrolling texts (date, temperature, humidity, own text, boot text). Older: [V14] interval text (boot text 2), rainbow per word / per letter, random colour interval, ambient mode in the colour mode. Older: [V13] the text (name / number) of a notification can be switched on / off for EVERY app (23 types, was 6), see xtRec.ntfOff32 and showNotify(). Older: [V12] ten more app icons (Signal, Outlook, X, Facebook, LinkedIn, TikTok, Snapchat, Reddit, Calendar, Zoom). Older: [V11] new app icons (WhatsApp, Telegram, Gmail redrawn; Discord, Teams, Instagram, Slack, YouTube, Spotify, Messenger added; the type may be an app name). Older: [V10 FIX] hostname number (WordClock<n>) is applied at boot before the WiFi connects and the clock restarts after changing it. Older notes: was "V6.2.0.1". [V6 CHANGE 1] was "V6.1.0.5" - ONE firmware for the standard and the big panel (web page: System > Layout). Older notes: [V5 CHANGE 4] was "V6.1.0.4" - emojis, Christmas / New Year greetings, Play tab (games). Older notes: [V4 CHANGE 5] was "V6.1.0.3" - date separator setting. Older notes:  // [V3 CHANGE 4] was "V6.1.0.2" - must be exactly the GitHub release tag. V6.1.0.3 = fix: temperature / humidity / date timers (see V3 CHANGE 1-3).
 // [FORK] previous note:  // [FORK] the release tag on GitHub must be exactly this text
 
 
@@ -432,8 +438,14 @@ struct xtRec {
   int16_t updRssi;   // [V16 CHANGE 3] WiFi signal (dBm) when it failed
   uint8_t v16Ok;
   char cusText[81];  // [V16 CHANGE 4] interval text (free text), up to 80 characters
+  // [V17] appended at the END; v17Ok == V17_OK marks that these fields were written by this version
+  uint8_t v17Ok;
+  uint8_t tempOutOn, humOutOn;     // [V17 CHANGE 1] show the OUTDOOR temperature / humidity
+  uint8_t inoutLbl;                // [V17 CHANGE 2] labels IN / OUT
+  uint16_t tempOutInt, humOutInt;  // [V17 CHANGE 1] intervals in seconds
 } xt;
 #define V16_OK 0xC7  // [V16] marker of the V16 fields of xtRec
+#define V17_OK 0xD9  // [V17] marker of the V17 fields of xtRec
 #define V14_OK 0xB6  // [V14] marker of the V14 fields of xtRec
 #define NTF_OK 0xA5  // [V13 CHANGE 1] marker of a valid xt.ntfOff32
 #define XT_MAGIC 0x57435831UL  // "WCX1"
@@ -466,6 +478,7 @@ void xtDefaults() {
   xt.v14Ok = V14_OK;  // [V14]
   xt.cusOn = 0; xt.rbSub = 0; xt.rndEvery = 0; xt.cusInt = 300; xt.cusSpeed = 80;
   xt.v16Ok = V16_OK; xt.updErr = 0; xt.updRssi = 0; xt.cusText[0] = 0;  // [V16]
+  xt.v17Ok = V17_OK; xt.tempOutOn = 0; xt.humOutOn = 0; xt.inoutLbl = 1; xt.tempOutInt = 300; xt.humOutInt = 300;  // [V17]
   xtNewToken();
 }
 
@@ -999,6 +1012,11 @@ void readEEPROM() {
     writeXtConfig();
   }
   xt.cusText[sizeof(xt.cusText) - 1] = 0;
+  // [V17] old record: garbage behind the V16 fields -> outdoor values off, labels on, interval 5 min
+  if (xt.v17Ok != V17_OK || xt.tempOutOn > 1 || xt.humOutOn > 1 || xt.inoutLbl > 1 || xt.tempOutInt < 30 || xt.humOutInt < 30) {
+    xt.v17Ok = V17_OK; xt.tempOutOn = 0; xt.humOutOn = 0; xt.inoutLbl = 1; xt.tempOutInt = 300; xt.humOutInt = 300;
+    writeXtConfig();
+  }
 }
 
 
@@ -1831,6 +1849,75 @@ void showCurrentDate() {
 
 
 // ###########################################################################################################################################
+// # [V17 CHANGE 1] Outdoor sensor: the values arrive from the outdoor node (XIAO ESP32-C3, see OutdoorSensor_XIAO_C3.ino) via /api/outdoor
+// ###########################################################################################################################################
+float outTemp = NAN, outHum = NAN, outBat = 0;               // last values received
+unsigned long outStamp = 0;                                  // millis() of the last message
+bool outHave = false;                                        // something was received since the start
+const unsigned long OUT_MAX_AGE_MS = 60UL * 60UL * 1000UL;   // older than 1 hour = not shown any more (sensor dead / battery empty)
+bool outFresh() {
+  return outHave && (millis() - outStamp) < OUT_MAX_AGE_MS;
+}
+
+// [V17 CHANGE 2] Labels in front of a value: OUT always, IN only when at least one outdoor value is switched on (so nothing changes for a clock without outdoor sensor)
+const char* labelIn() {
+  return (xt.inoutLbl && (xt.tempOutOn || xt.humOutOn)) ? "IN" : "";
+}
+const char* labelOut() {
+  return xt.inoutLbl ? "OUT" : "";
+}
+
+// Like txtShowValue(), with the label first: style 0 = in the same scroll ("OUT 12.5C"), other styles = the label as its own short screen before the value
+void txtShowValueLabel(int style, int speed, const char* numScroll, const char* numInt, char unit, float raw, const char* label) {
+  if (label[0]) {
+    if (style == 0) {
+      char buf[24];
+      snprintf(buf, sizeof(buf), "%s %s%c", label, numScroll, unit);
+      txtScrollThrough(buf, speed);
+      return;
+    }
+    txtShowSegment(label, style == 1 ? 1 : 0, speed);
+  }
+  txtShowValue(style, speed, numScroll, numInt, unit, raw);
+}
+
+// The display of a temperature / humidity value (indoor and outdoor use the same style, speed and decimals of the tab Text)
+void showTempValue(float t, const char* label) {
+  int tx10 = (int)lroundf(t * 10.0f);
+  int tInt = (int)lroundf(t);
+  char numInt[8], numDec[12];
+  snprintf(numInt, sizeof(numInt), "%d", tInt);
+  snprintf(numDec, sizeof(numDec), "%s%d.%d", tx10 < 0 ? "-" : "", abs(tx10) / 10, abs(tx10) % 10);
+  txtShowValueLabel(txt.tempStyle, txt.tempSpeed, txt.tempDec ? numDec : numInt, numInt, 'C', t, label);  // [V2] + raw value for the bar
+  txtBlank();
+}
+void showHumValue(float h, const char* label) {
+  int humInt = (int)(h + 0.5f);
+  if (humInt > 100) humInt = 100;
+  if (humInt < 0) humInt = 0;
+  char num[8];
+  snprintf(num, sizeof(num), "%d", humInt);
+  txtShowValueLabel(txt.humStyle, txt.humSpeed, num, num, '%', (float)humInt, label);  // [V2] + raw value for the bar
+  txtBlank();
+}
+
+bool showCurrentTempOut() {  // false = no (fresh) value: skipped silently
+  AmbTextScope ambScope;
+  if (!outFresh() || isnan(outTemp)) return false;
+  Serial.printf("Showing outdoor temperature: %.1f C\n", outTemp);
+  showTempValue(outTemp, labelOut());
+  return true;
+}
+bool showCurrentHumOut() {
+  AmbTextScope ambScope;
+  if (!outFresh() || isnan(outHum)) return false;
+  Serial.printf("Showing outdoor humidity: %.0f %%\n", outHum);
+  showHumValue(outHum, labelOut());
+  return true;
+}
+
+
+// ###########################################################################################################################################
 // # Show current temperature on clock - reads the GY-21 / HTU21D sensor once before showing:
 // ###########################################################################################################################################
 // [V3 CHANGE 1] Now returns bool (true = value was shown, false = sensor not ready / faulty reading) so that ShowTheTime() can retry
@@ -1846,13 +1933,7 @@ bool showCurrentTemp() {
   Serial.print(t);
   Serial.println(" C");
 
-  int tx10 = (int)lroundf(t * 10.0f);
-  int tInt = (int)lroundf(t);
-  char numInt[8], numDec[12];
-  snprintf(numInt, sizeof(numInt), "%d", tInt);
-  snprintf(numDec, sizeof(numDec), "%s%d.%d", tx10 < 0 ? "-" : "", abs(tx10) / 10, abs(tx10) % 10);
-  txtShowValue(txt.tempStyle, txt.tempSpeed, txt.tempDec ? numDec : numInt, numInt, 'C', t);  // [V2] + raw value for the bar
-  txtBlank();
+  showTempValue(t, labelIn());  // [V17] shared display code (label IN only when an outdoor value is on)
   return true;  // [V3 CHANGE 1]
 }
 
@@ -1871,13 +1952,7 @@ bool showCurrentHumidity() {  // [V3 CHANGE 1] returns bool, see showCurrentTemp
   Serial.print(h);
   Serial.println(" %");
 
-  int humInt = (int)(h + 0.5f);
-  if (humInt > 100) humInt = 100;
-  if (humInt < 0) humInt = 0;
-  char num[8];
-  snprintf(num, sizeof(num), "%d", humInt);
-  txtShowValue(txt.humStyle, txt.humSpeed, num, num, '%', (float)humInt);  // [V2] + raw value for the bar
-  txtBlank();
+  showHumValue(h, labelIn());  // [V17] shared display code
   return true;  // [V3 CHANGE 1]
 }
 
@@ -2466,6 +2541,10 @@ unsigned long nextHumidityShowMillis = 0;
 unsigned long nextEmojiShowMillis = 0;  // [V5 CHANGE 1]
 unsigned long nextCusShowMillis = 0;    // [V14 CHANGE 1] interval text
 bool triggerShowCusNow = false;         // [V14 CHANGE 1] "show now" button
+unsigned long nextTempOutShowMillis = 0;  // [V17 CHANGE 1] outdoor temperature / humidity (own timers)
+unsigned long nextHumOutShowMillis = 0;
+bool triggerShowTempOutNow = false;
+bool triggerShowHumOutNow = false;
 bool autoShowInit = false;
 
 // [V14 CHANGE 1] The interval text = bootText2 (max. 20 characters), scrolled with its own speed.
@@ -2483,6 +2562,8 @@ void resetAutoShowTimers() {
   nextHumidityShowMillis = millis() + (unsigned long)max(showHumidityIntervalSec, 5) * 1000UL;
   nextEmojiShowMillis = millis() + (unsigned long)max((int)fx.emojiIntSec, 30) * 1000UL;
   nextCusShowMillis = millis() + (unsigned long)max((int)xt.cusInt, 30) * 1000UL;  // [V14 CHANGE 1]
+  nextTempOutShowMillis = millis() + (unsigned long)max((int)xt.tempOutInt, 30) * 1000UL;  // [V17 CHANGE 1]
+  nextHumOutShowMillis = millis() + (unsigned long)max((int)xt.humOutInt, 30) * 1000UL;
   autoShowInit = true;
 }
 
@@ -3195,6 +3276,28 @@ void handleApiNotify() {
   sendOk();
 }
 
+// [V17 CHANGE 1] The outdoor node sends: /api/outdoor?key=<API key>&t=12.5&h=80&bat=3.92   (t and h: at least one; bat optional, in volts)
+void handleApiOutdoor() {
+  if (!authOrToken()) return;
+  bool got = false;
+  outTemp = NAN;
+  outHum = NAN;
+  if (server.hasArg("t")) {
+    float v = server.arg("t").toFloat();
+    if (v > -60.0f && v < 80.0f) { outTemp = v; got = true; }
+  }
+  if (server.hasArg("h")) {
+    float v = server.arg("h").toFloat();
+    if (v >= 0.0f && v <= 100.0f) { outHum = v; got = true; }
+  }
+  if (!got) return sendError(400, "t / h");
+  if (server.hasArg("bat")) outBat = server.arg("bat").toFloat();
+  outStamp = millis();
+  outHave = true;
+  Serial.printf("Outdoor: %.1f C, %.0f %%, battery %.2f V\n", outTemp, outHum, outBat);
+  sendOk();
+}
+
 void handleApiTimer() {
   if (!authOrToken()) return;
   long sec = 0;
@@ -3259,6 +3362,16 @@ void ShowTheTime() {
     if (!showCurrentHumidity()) nextHumidityShowMillis = millis() + 10000UL;  // [V3 CHANGE 1] sensor not ready: retry in 10 s
   }
 
+  // [V17 CHANGE 1] outdoor values (no fresh value from the outdoor node = skipped until the next interval)
+  if (xt.tempOutOn && (long)(millis() - nextTempOutShowMillis) >= 0) {
+    nextTempOutShowMillis = nextAutoShow(nextTempOutShowMillis, xt.tempOutInt);
+    showCurrentTempOut();
+  }
+  if (xt.humOutOn && (long)(millis() - nextHumOutShowMillis) >= 0) {
+    nextHumOutShowMillis = nextAutoShow(nextHumOutShowMillis, xt.humOutInt);
+    showCurrentHumOut();
+  }
+
   // [V14 CHANGE 1] interval text:
   if (xt.cusOn && (long)(millis() - nextCusShowMillis) >= 0) {
     nextCusShowMillis = nextAutoShow(nextCusShowMillis, xt.cusInt);
@@ -3285,6 +3398,17 @@ void ShowTheTime() {
     triggerShowHumidityNow = false;
     showCurrentHumidity();
     nextHumidityShowMillis = millis() + (unsigned long)max(showHumidityIntervalSec, 5) * 1000UL;
+  }
+
+  if (triggerShowTempOutNow) {  // [V17 CHANGE 1] "show now" buttons of the outdoor values
+    triggerShowTempOutNow = false;
+    showCurrentTempOut();
+    nextTempOutShowMillis = millis() + (unsigned long)max((int)xt.tempOutInt, 30) * 1000UL;
+  }
+  if (triggerShowHumOutNow) {
+    triggerShowHumOutNow = false;
+    showCurrentHumOut();
+    nextHumOutShowMillis = millis() + (unsigned long)max((int)xt.humOutInt, 30) * 1000UL;
   }
 
   // [V5] Emojis, Christmas / New Year greetings, RTC trim:
@@ -4340,6 +4464,7 @@ void setupWebServer() {
   server.on("/api/extras", HTTP_GET, GUARD(handleApiExtrasGet));  // [V7]
   server.on("/api/extras", HTTP_POST, GUARD(handleApiExtrasPost));
   server.on("/api/test", HTTP_POST, GUARD(handleApiTest));
+  server.on("/api/outdoor", HTTP_ANY, handleApiOutdoor);  // [V17] own check: API key or password
   server.on("/api/notify", HTTP_ANY, handleApiNotify);  // [V7] own check: API key or password
   server.on("/api/timer", HTTP_ANY, handleApiTimer);
   server.onNotFound([]() {
@@ -4469,6 +4594,11 @@ void handleApiState() {
   c["boot1"] = bootText1;
   c["boot2"] = bootText2;
   c["cusText"] = xt.cusText;  // [V16 CHANGE 4]
+  c["tempOut"] = xt.tempOutOn != 0;  // [V17]
+  c["tempOutInt"] = xt.tempOutInt;
+  c["humOut"] = xt.humOutOn != 0;
+  c["humOutInt"] = xt.humOutInt;
+  c["inoutLbl"] = xt.inoutLbl != 0;
   c["cusOn"] = xt.cusOn != 0;  // [V14]
   c["cusInt"] = xt.cusInt;
   c["cusSpeed"] = xt.cusSpeed;
@@ -4507,6 +4637,13 @@ void handleApiState() {
   s["rssi"] = WiFi.RSSI();
   s["updErr"] = xt.updErr;    // [V16 CHANGE 3] last failed update (0 = none) and the signal at that time
   s["updRssi"] = xt.updRssi;
+  if (outHave) {  // [V17 CHANGE 1] last outdoor values (web page: tab Text)
+    s["out"]["t"] = outTemp;
+    s["out"]["h"] = outHum;
+    s["out"]["bat"] = outBat;
+    s["out"]["age"] = (long)((millis() - outStamp) / 60000UL);  // minutes
+    s["out"]["fresh"] = outFresh();
+  }
   unsigned long ntpAge = lastNtpSync ? millis() - lastNtpSync : 0;
   s["ntpOk"] = lastNtpSync != 0 && ntpAge < 3UL * 3600UL * 1000UL;
   s["ntpAgoMin"] = lastNtpSync ? (long)(ntpAge / 60000UL) : -1;
@@ -4557,11 +4694,16 @@ void handleApiConfig() {
   int rainbow = constrain((int)(c["rainbow"] | switchRainBow), 0, 2);
   int amb = constrain((int)(c["amb"] | (int)xt.ambMode), 0, 9);  // [V14 CHANGE 4] ambient effect; an effect uses the single colour as base
   if (amb) rainbow = 0;
-  int cusInt = constrain((int)(c["cusInt"] | (int)xt.cusInt), 30, 86400);  // [V14 CHANGE 1]
+  int cusInt = constrain((int)(c["cusInt"] | (int)xt.cusInt), 30, 65000);  // [V14 CHANGE 1]; [V17] was 86400 (does not fit into uint16_t)
   int cusSpeed = constrain((int)(c["cusSpeed"] | (int)xt.cusSpeed), 30, 600);
   bool cusOn = c["cusOn"] | (xt.cusOn != 0);
   int rbSub = constrain((int)(c["rbSub"] | (int)xt.rbSub), 0, 1);  // [V14 CHANGE 2]
   int rndEvery = constrain((int)(c["rndEvery"] | (int)xt.rndEvery), 0, 3);  // [V14 CHANGE 3]
+  bool tempOutOn = c["tempOut"] | (xt.tempOutOn != 0);  // [V17]
+  bool humOutOn = c["humOut"] | (xt.humOutOn != 0);
+  int tempOutInt = constrain((int)(c["tempOutInt"] | (int)xt.tempOutInt), 30, 65000);
+  int humOutInt = constrain((int)(c["humOutInt"] | (int)xt.humOutInt), 30, 65000);
+  bool inoutLbl = c["inoutLbl"] | (xt.inoutLbl != 0);
   String cusText = c["cusText"].is<const char*>() ? cleanText(c["cusText"].as<const char*>(), 80) : String(xt.cusText);  // [V16 CHANGE 4]
   bool psu = c["psu"] | (powersupply != 0);
   int maxIntensity = psu ? 255 : 128;
@@ -4714,6 +4856,11 @@ void handleApiConfig() {
   xt.rbSub = rbSub;
   xt.rndEvery = rndEvery;
   strlcpy(xt.cusText, cusText.c_str(), sizeof(xt.cusText));  // [V16 CHANGE 4]
+  xt.tempOutOn = tempOutOn ? 1 : 0;  // [V17]
+  xt.humOutOn = humOutOn ? 1 : 0;
+  xt.tempOutInt = tempOutInt;
+  xt.humOutInt = humOutInt;
+  xt.inoutLbl = inoutLbl ? 1 : 0;
   if (xt.ambMode != amb) {
     xt.ambMode = amb;
     ambReady = false;
@@ -4806,6 +4953,10 @@ void handleApiShowNow() {  // "Show now" buttons: {"what":"date"|"temp"|"hum"}
     if (!checkHTU()) return sendError(503, "sensor");
     if (what == "temp") triggerShowTempNow = true;
     else triggerShowHumidityNow = true;
+  } else if (what == "tempout" || what == "humout") {  // [V17 CHANGE 1] outdoor values
+    if (!outFresh()) return sendError(503, "sensor");
+    if (what == "tempout") triggerShowTempOutNow = true;
+    else triggerShowHumOutNow = true;
   } else if (what == "cus") {  // [V14 CHANGE 1] interval text
     triggerShowCusNow = true;
   } else if (what == "emoji") {  // [V5] {"what":"emoji","id":0..15}
