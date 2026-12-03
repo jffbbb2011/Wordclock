@@ -65,7 +65,7 @@
 #else  // ESP8266: NodeMCU or D1 mini
 #define CHIP_NAME "ESP8266"
 #define CHIP_FILE_ID "ESP8266"
-#define PIN D7               // Arduino-Pin connected to the NeoPixels
+#define PIN D6               // Arduino-Pin connected to the NeoPixels
 #define SDA_PIN D2
 #define SCL_PIN D1
 #define BUTTON_PIN D5  // [FORK] WiFi reset button, see BUTTON_HOLD_MS below
