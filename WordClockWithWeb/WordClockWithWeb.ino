@@ -10,6 +10,10 @@
 // ###########################################################################################################################################
 // # [FORK] Layout version (10 x 11 panel) with the improvements of the fork V6.1.0.2 merged in. Own version numbers have 4 parts
 // #   (V6.1.0.1, V6.1.0.2, ...), see parseVersion() / compareVersions(). Update source: UPDATE_REPO in settings.h.
+// # [FORK] V6.2.0.10 (marked "[V18 CHANGE n]"):
+// #   1. A clock WITHOUT the GY-21 / HTU21D sensor probed the I2C bus again every 5 seconds for ever (also on every status request of the web page).
+// #      Each probe restarts the I2C bus and can block the web server for a moment (worst when the bus has no pull-up resistors). Now: 3 quick attempts
+// #      after the start (every 5 s, so fixing the wiring still works), then only one attempt every 5 minutes.
 // # [FORK] V6.2.0.9 (marked "[V17 CHANGE n]"):
 // #   1. OUTDOOR SENSOR: a separate node (XIAO ESP32-C3 + SHT4x / SHT31 / HTU21D, see OutdoorSensor_XIAO_C3.ino) sends temperature, humidity and battery voltage
 // #      to /api/outdoor?key=<API key>&t=..&h=..&bat=.. Outdoor temperature and humidity have their own switch + interval (tab Text), shared style / speed with the
@@ -148,7 +152,7 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024);
 // ###########################################################################################################################################
 // # Version number of the code:
 // ###########################################################################################################################################
-const char* WORD_CLOCK_VERSION = "V6.2.0.9";  // [V17] outdoor sensor: /api/outdoor, outdoor temperature / humidity on their own timers, labels IN / OUT. Older: [V16] update: 3 download attempts, no WiFi power saving, last error shown in the web page; free text up to 80 characters; letter Z fixed. Older: [V15] the ambient effect also runs on the scrolling texts (date, temperature, humidity, own text, boot text). Older: [V14] interval text (boot text 2), rainbow per word / per letter, random colour interval, ambient mode in the colour mode. Older: [V13] the text (name / number) of a notification can be switched on / off for EVERY app (23 types, was 6), see xtRec.ntfOff32 and showNotify(). Older: [V12] ten more app icons (Signal, Outlook, X, Facebook, LinkedIn, TikTok, Snapchat, Reddit, Calendar, Zoom). Older: [V11] new app icons (WhatsApp, Telegram, Gmail redrawn; Discord, Teams, Instagram, Slack, YouTube, Spotify, Messenger added; the type may be an app name). Older: [V10 FIX] hostname number (WordClock<n>) is applied at boot before the WiFi connects and the clock restarts after changing it. Older notes: was "V6.2.0.1". [V6 CHANGE 1] was "V6.1.0.5" - ONE firmware for the standard and the big panel (web page: System > Layout). Older notes: [V5 CHANGE 4] was "V6.1.0.4" - emojis, Christmas / New Year greetings, Play tab (games). Older notes: [V4 CHANGE 5] was "V6.1.0.3" - date separator setting. Older notes:  // [V3 CHANGE 4] was "V6.1.0.2" - must be exactly the GitHub release tag. V6.1.0.3 = fix: temperature / humidity / date timers (see V3 CHANGE 1-3).
+const char* WORD_CLOCK_VERSION = "V6.2.0.10";  // [V18] a clock without GY-21 sensor stops probing the I2C bus every 5 seconds. Older: [V17] outdoor sensor: /api/outdoor, outdoor temperature / humidity on their own timers, labels IN / OUT. Older: [V16] update: 3 download attempts, no WiFi power saving, last error shown in the web page; free text up to 80 characters; letter Z fixed. Older: [V15] the ambient effect also runs on the scrolling texts (date, temperature, humidity, own text, boot text). Older: [V14] interval text (boot text 2), rainbow per word / per letter, random colour interval, ambient mode in the colour mode. Older: [V13] the text (name / number) of a notification can be switched on / off for EVERY app (23 types, was 6), see xtRec.ntfOff32 and showNotify(). Older: [V12] ten more app icons (Signal, Outlook, X, Facebook, LinkedIn, TikTok, Snapchat, Reddit, Calendar, Zoom). Older: [V11] new app icons (WhatsApp, Telegram, Gmail redrawn; Discord, Teams, Instagram, Slack, YouTube, Spotify, Messenger added; the type may be an app name). Older: [V10 FIX] hostname number (WordClock<n>) is applied at boot before the WiFi connects and the clock restarts after changing it. Older notes: was "V6.2.0.1". [V6 CHANGE 1] was "V6.1.0.5" - ONE firmware for the standard and the big panel (web page: System > Layout). Older notes: [V5 CHANGE 4] was "V6.1.0.4" - emojis, Christmas / New Year greetings, Play tab (games). Older notes: [V4 CHANGE 5] was "V6.1.0.3" - date separator setting. Older notes:  // [V3 CHANGE 4] was "V6.1.0.2" - must be exactly the GitHub release tag. V6.1.0.3 = fix: temperature / humidity / date timers (see V3 CHANGE 1-3).
 // [FORK] previous note:  // [FORK] the release tag on GitHub must be exactly this text
 
 
@@ -1963,14 +1967,19 @@ bool showCurrentHumidity() {  // [V3 CHANGE 1] returns bool, see showCurrentTemp
 // ###########################################################################################################################################
 int checkHTU() {
   static unsigned long lastTry = 0;
-  if (!htuStarted && (lastTry == 0 || millis() - lastTry > 5000)) {
+  static uint8_t failed = 0;  // [V18 CHANGE 1] failed attempts in a row
+  // [V18 CHANGE 1] the first 3 attempts every 5 s, afterwards only every 5 minutes (before: every 5 s for ever, also on every status request of the web page)
+  unsigned long wait = failed >= 3 ? 300000UL : 5000UL;
+  if (!htuStarted && (lastTry == 0 || millis() - lastTry > wait)) {
     lastTry = millis();
     if (htu.begin()) {
       htuStarted = -1;
       useHTU21 = 1;
+      failed = 0;
     } else {
       useHTU21 = 0;
-      Serial.println("Couldn't find GY-21 / HTU21D sensor! Will retry automatically.");
+      if (failed < 255) failed++;
+      Serial.println(failed >= 3 ? "Couldn't find GY-21 / HTU21D sensor! Next attempt in 5 minutes." : "Couldn't find GY-21 / HTU21D sensor! Will retry automatically.");
     }
     Wire.begin(hw.sdaPin, hw.sclPin);  // htu.begin() starts the bus with the default pins - restore the configured ones (RTC)
   }
